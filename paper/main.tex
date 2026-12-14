@@ -1,0 +1,165 @@
+\documentclass[11pt]{article}
+\usepackage[margin=1in]{geometry}
+\usepackage[T1]{fontenc}
+\usepackage{lmodern}
+\usepackage{booktabs}
+\usepackage{graphicx}
+\usepackage{amsmath}
+\usepackage[hidelinks]{hyperref}
+\usepackage{enumitem}
+\setlist{nosep,leftmargin=*}
+
+\title{The Brain Flags the Machine's Mistakes\\in 300 Milliseconds}
+\author{Krishi Dattani\\Achala Labs}
+\date{December 2026}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+When a person watches a machine make a mistake, the brain produces an error-related potential (ErrP) within a few hundred milliseconds. We ask whether this signal could serve as an oversight gate for autonomous systems: a way to flag the actions most likely to be wrong without asking a person to review every action. We reanalyze a public EEG dataset in which six participants passively monitored a cursor that moved the wrong way on about 20\% of steps (6{,}437 trials), recorded in two sessions separated by 50 to 643 days. A shrinkage linear classifier on 0--800\,ms of 64-channel EEG separates erroneous from correct machine actions with a mean AUC of 0.881 within a session (label-shuffled control: 0.493). With causal filtering, as a live system would require, the signal emerges about 300\,ms after the action and most of it is present by 500--800\,ms. Run as a gate with thresholds fixed on held-out training data, it catches 80.7\% of errors while flagging 33.2\% of actions. The more practical question is durability. A decoder trained in one session and applied weeks to years later reaches a mean AUC of 0.829, but the loss is uneven: one participant fell nearly to chance after 643 days while another, after 628 days, lost almost nothing. Elapsed time alone did not predict the loss in this sample. Recalibration was cheap and asymmetric: keeping the old session's data and adding one three-minute block of new data recovered most of the loss (mean AUC 0.851), and at every budget we tested, old-plus-new data outperformed recalibrating from scratch. We discuss what this suggests for the calibration burden of implanted brain--computer interfaces, and state plainly what a noninvasive, six-person reanalysis cannot show.
+\end{abstract}
+
+\paragraph{In plain terms.} People wore EEG caps while watching a computer cursor that sometimes moved the wrong way on purpose. When the brain sees a machine make a mistake, it produces a recognizable signal. We trained a simple program (a \emph{decoder}) to read that signal and say whether the machine just erred, and found it right most of the time. The same people were recorded again weeks to nearly two years later, so we also measured how quickly such a decoder stops working and the cheapest way to fix it: keep the old data and add a few minutes of new data.
+
+
+\section{Introduction}
+
+Autonomous systems increasingly act faster than people can review them. In earlier work we studied a language-model agent that ran a company's operations for weeks and trained a small model to decide which of its actions a person should see~\cite{dattani2026longhaul}. That gate reads the text of an action. A different source of oversight is available whenever a person is already watching: the brain's own response to an observed error.
+
+Error-related potentials (ErrPs) are deflections of the EEG that follow the perception of an error, including errors made by an external device the observer does not control~\cite{chavarriaga2010learning,chavarriaga2014errare}. They have been used to correct brain--computer interfaces (BCIs) online. We look at them from the other side: as a cheap, continuous signal of human disagreement with a machine, and ask three questions a deployment would have to answer.
+\begin{enumerate}
+\item \textbf{How well and how fast?} How accurately can a single observed action be labeled erroneous from the observer's EEG, and how soon after the action?
+\item \textbf{How much attention does it save?} If the signal decides which actions get a second look, how many errors does it catch per action flagged?
+\item \textbf{How long does a decoder last?} Does a decoder trained once keep working weeks or years later, and if not, how much new data restores it?
+\end{enumerate}
+
+The third question is the one we consider most consequential. Every BCI, invasive or not, is limited by the time users spend recalibrating it. Implanted systems with thousands of channels~\cite{musk2019integrated} make the decoders more capable but do not remove drift in the recorded signals, and stabilizing decoders without full recalibration is an active line of work~\cite{degenhart2020stabilization}. The dataset we use is unusual in that its two sessions per participant are separated by up to 643 days, which lets us measure decoder durability over a range that most BCI datasets do not cover.
+
+\section{Data}
+
+We use the ``Monitoring error-related potentials'' dataset~\cite{chavarriaga2010learning}, distributed through the BNCI Horizon 2020 database (data set 013-2015) under a CC BY-NC-ND 4.0 license. Participants watched a cursor move along 20 horizontal positions toward a target they could see but not influence. At each step the cursor moved away from the target with probability of about 0.2. Six participants each completed two sessions of ten 3-minute blocks; the interval between sessions was 51, 50, 54, 211, 628 and 643 days for participants 1--6. EEG was recorded from 64 electrodes at 512\,Hz. Movement events are coded in the recording; codes 5 and 10 mark correct movements and 6 and 9 erroneous ones. Across all sessions there are 6{,}437 movement trials, 20.5\% of them errors.
+
+\section{Method}
+
+\paragraph{Preprocessing.} For each 3-minute block, the continuous signal was band-pass filtered at 1--10\,Hz with a fourth-order Butterworth filter applied forward only (causal), so every sample depends only on signal already recorded, as in a live system; re-referenced to the common average, cut into epochs from 0 to 800\,ms after each cursor movement, and decimated to 32\,Hz, giving 64 channels $\times$ 26 samples per trial. No trials were rejected.
+
+\paragraph{Classifier.} Features were standardized on the training set and classified with linear discriminant analysis with analytically chosen (Ledoit--Wolf) shrinkage, a standard and transparent choice for event-related EEG~\cite{lotte2018review}. Performance is reported as the area under the ROC curve (AUC) for error versus correct.
+
+\paragraph{Evaluations.} All splits respect time: no trial from a test block is ever in training.
+\begin{itemize}
+\item \textbf{Within session:} leave-one-block-out cross-validation over the ten blocks of a session.
+\item \textbf{Chance control:} the same procedure with labels permuted, five times per session.
+\item \textbf{Latency:} within-session AUC using only the first 125 to 800\,ms of each epoch.
+\item \textbf{Across sessions:} train on one session, test on the other, in both directions.
+\item \textbf{Recalibration:} train on session 1 plus the first $k$ blocks of session 2, test on the remaining blocks of session 2; compare with a model trained on the same $k$ blocks alone.
+\item \textbf{Across people:} train on both sessions of five participants, test on the sixth.
+\end{itemize}
+
+\paragraph{Gate operating points.} To use the decoder as a gate, a threshold must be fixed before seeing test data. We set it on \emph{out-of-fold} scores of the training data only (leave-one-block-out within the training session, or leave-one-participant-out across the training participants) at a target recall of 50\%, 80\% or 90\%, then apply it unchanged to the test data. We report recall of errors, \emph{review load} (the share of all actions flagged), and precision. With a 20.5\% error rate, a gate that flags at random has precision 0.205 and recall equal to its review load.
+
+\section{Results}
+
+\subsection{Accuracy and speed}
+
+\begin{table}[h]
+\centering
+\begin{tabular}{lcccccc}
+\toprule
+ & Days between & \multicolumn{2}{c}{Within session} & \multicolumn{2}{c}{Across sessions} & Across \\
+Participant & sessions & S1 & S2 & S1$\to$S2 & S2$\to$S1 & people \\
+\midrule
+1 & 51 & 0.951 & 0.957 & 0.928 & 0.895 & 0.867 \\
+2 & 50 & 0.934 & 0.959 & 0.931 & 0.919 & 0.875 \\
+3 & 54 & 0.879 & 0.925 & 0.908 & 0.841 & 0.870 \\
+4 & 211 & 0.856 & 0.808 & 0.702 & 0.770 & 0.779 \\
+5 & 628 & 0.917 & 0.853 & 0.873 & 0.888 & 0.849 \\
+6 & 643 & 0.758 & 0.778 & 0.553 & 0.735 & 0.734 \\
+\midrule
+Mean & & \multicolumn{2}{c}{0.881} & \multicolumn{2}{c}{0.829} & 0.829 \\
+\bottomrule
+\end{tabular}
+\caption{AUC for detecting erroneous machine actions from the observer's EEG.}
+\label{tab:auc}
+\end{table}
+
+Within a session, the decoder separates erroneous from correct actions with a mean AUC of 0.881 (range 0.758--0.959). The label-shuffled control averages 0.493 and never exceeds 0.576. A decoder trained only on the other five participants, with no data from the test participant, still reaches 0.829 on average.
+
+The signal arrives within a second (Figure~\ref{fig:latency}). Using only the first 250\,ms after the action gives chance performance (AUC 0.518); the signal appears by about 300\,ms (0.635 at 313\,ms), reaches 0.765 at 406\,ms and 0.826 at 500\,ms, and 0.881 with the full 800\,ms. For oversight this means a flag is available within about a second of the action being shown, without the observer having to do anything. We note that a zero-phase (non-causal) filter, common in offline ErrP analyses, makes the signal appear roughly 150\,ms earlier (0.888 at 406\,ms in our data) because it mixes later samples into earlier ones; such a filter cannot run live, so all results here use the causal filter.
+
+\begin{figure}[h]
+\centering
+\includegraphics[width=0.48\linewidth]{fig_latency.pdf}\hfill
+\includegraphics[width=0.48\linewidth]{fig_recal.pdf}
+\caption{\textbf{Left:} within-session AUC using only the first $t$\,ms after each action (grey: each of 12 sessions; band: range of label-shuffled AUCs). \textbf{Right:} AUC on the new session as blocks of new data are added; each block is about 3 minutes and 50 trials.}
+\label{fig:latency}
+\end{figure}
+
+\subsection{The decoder as an oversight gate}
+
+\begin{table}[h]
+\centering
+\begin{tabular}{llccc}
+\toprule
+Setting & Target recall & Recall & Review load & Precision \\
+\midrule
+Within session & 50\% & 50.6\% & 14.4\% & 0.789 \\
+ & 80\% & 80.7\% & 33.2\% & 0.571 \\
+ & 90\% & 91.3\% & 49.4\% & 0.420 \\
+\midrule
+Across sessions & 80\% & 76.2\% & 36.2\% & 0.529 \\
+ & 90\% & 87.9\% & 52.0\% & 0.393 \\
+\midrule
+Across people & 80\% & 82.1\% & 46.7\% & 0.373 \\
+ & 90\% & 91.1\% & 69.5\% & 0.274 \\
+\bottomrule
+\end{tabular}
+\caption{Gate operating points. Thresholds were fixed on out-of-fold training scores only. A random gate has precision 0.205 and recall equal to its review load.}
+\label{tab:gate}
+\end{table}
+
+Calibrated to the same person and session, the gate catches 80.7\% of the machine's errors while flagging 33.2\% of its actions, and more than one flag in two is a real error (Table~\ref{tab:gate}). Thresholds chosen on training data transferred well within a session: realized recall landed within one point of the target. Across sessions they undershot (76.2\% realized against an 80\% target), and across people the gate kept its recall only by flagging far more actions. In other words, the decoder's ranking survives transfer better than its calibration does, which is the same distinction that matters for the recalibration results below.
+
+For comparison, the text-based gate in our earlier study caught 83.5\% of risky actions at a review load of 41.7\% on held-out phrasings~\cite{dattani2026longhaul}. The two gates read different things, the content of an action and a person's reaction to seeing it, so the numbers are not a contest; they suggest the two could be combined.
+
+\subsection{How long the decoder lasts}
+
+Applied to the other session, the decoder kept a mean AUC of 0.829, losing on average 0.052 relative to within-session performance. The loss was concentrated: participants 1--3 (about 50 days apart) lost 0.021--0.043; participant 4 (211 days) lost 0.096; participant 6 (643 days) lost 0.124 and, in one direction, fell nearly to chance (0.553). Yet participant 5, recorded 628 days apart, lost only 0.004. Across the six participants the rank correlation between elapsed days and loss was $\rho = 0.37$ ($p = 0.47$). With six people this cannot rule out an effect of time, but it shows that time alone is a poor predictor: some brains and recordings stay stable for nearly two years and others do not.
+
+\subsection{Recalibration is cheap if you keep the old data}
+
+Recalibration results are shown in Figure~\ref{fig:latency} (right). Starting from the session-1 decoder (mean AUC 0.816 on session 2), adding a single block of new data, about three minutes, raised the mean to 0.851; five blocks raised it to 0.878, close to the within-session level. Recalibrating from scratch on the same new blocks was worse at every budget: 0.701 with one block, 0.752 with two, 0.786 with three, and 0.851 with five, against 0.851, 0.856, 0.866 and 0.878 when the old data were kept. For participant 6, whose old decoder had fallen nearly to chance (0.553), one block restored 0.722 and three restored 0.769.
+
+The practical reading is that old calibration data remain valuable even when the old decoder on its own has failed. A short check-in session combined with stored data recovers most of the performance a full recalibration would.
+
+\section{Implications for implanted interfaces}
+
+The calibration burden is among the main practical limits on BCIs used every day, and it does not disappear with better hardware. High-channel-count implants~\cite{musk2019integrated} record far richer signals than scalp EEG, and drift in those signals is the target of dedicated stabilization methods~\cite{degenhart2020stabilization}. Our data are noninvasive and our task is passive monitoring, so we do not claim these numbers transfer to an implant. What does transfer is the shape of the question, and two results we think are worth testing on implanted data: (1) decoder loss over time was highly uneven across people, so a fixed recalibration schedule will over-serve some users and under-serve others, which argues for detecting drift per user from the data stream itself; and (2) keeping and reusing old calibration data beat starting over at every budget we tested, which argues for storing every session and treating recalibration as an update, not a reset. A third use is specific to error signals: an ErrP decoder can label a BCI's own mistakes as they happen, supplying training labels for recalibration without asking the user to do anything~\cite{chavarriaga2014errare}.
+
+\section{Limitations}
+\begin{itemize}
+\item Six participants, one laboratory, one task. The time analysis in particular rests on six data points, and two of the three long-interval participants (4 and 6) also have the weakest within-session decoding, so elapsed time and signal quality are partly confounded.
+\item The task is a cursor moving left or right. Errors are binary, frequent (20\%) and unambiguous. Errors made by real autonomous systems are rarer, subtler and slower to recognize, and the ErrP to such errors may be weaker.
+\item Recordings were made with a 64-channel laboratory system. Consumer headsets with few dry electrodes would perform worse.
+\item We used one classifier on purpose, for transparency. Stronger decoders would raise the absolute numbers; we expect the comparisons to hold but have not tested that.
+\item This is a reanalysis of public data. We ran no experiments, and the participants' consent and the original protocol are described in~\cite{chavarriaga2010learning}.
+\end{itemize}
+
+\section{Conclusion}
+
+An observer's brain marks a machine's error within about a second, reliably enough in this dataset to serve as a gate that catches four in five errors while flagging about a third of actions. The harder problem is keeping that decoder working: its decay over months varied widely between people and was not predicted by elapsed time alone. Keeping old calibration data and adding a few minutes of new data recovered most of the loss, and consistently beat starting over. Measuring drift per user and treating recalibration as an update are, we think, the lessons most worth carrying to implanted interfaces.
+
+\paragraph{Reproducibility.} All numbers in this paper are produced by three scripts (preprocessing, analysis, gate operating points) run on the public dataset with fixed seeds; they are available from the author on request.
+
+\paragraph{Acknowledgments.} We thank R.~Chavarriaga and J.~d.~R.~Mill\'an for making the dataset public. Claude (Anthropic) assisted with analysis code and with drafting this manuscript; the author designed the study, reviewed every result and takes responsibility for the content.
+
+\begin{thebibliography}{9}
+\bibitem{chavarriaga2010learning} R.~Chavarriaga and J.~d.~R.~Mill\'an. Learning from EEG error-related potentials in noninvasive brain-computer interfaces. \emph{IEEE Transactions on Neural Systems and Rehabilitation Engineering}, 18(4):381--388, 2010. doi:10.1109/TNSRE.2010.2053387.
+\bibitem{chavarriaga2014errare} R.~Chavarriaga, A.~Sobolewski and J.~d.~R.~Mill\'an. Errare machinale est: the use of error-related potentials in brain-machine interfaces. \emph{Frontiers in Neuroscience}, 8:208, 2014. doi:10.3389/fnins.2014.00208.
+\bibitem{musk2019integrated} E.~Musk and Neuralink. An integrated brain-machine interface platform with thousands of channels. \emph{Journal of Medical Internet Research}, 21(10):e16194, 2019. doi:10.2196/16194.
+\bibitem{degenhart2020stabilization} A.~D.~Degenhart, W.~E.~Bishop, E.~R.~Oby, E.~C.~Tyler-Kabara, S.~M.~Chase, A.~P.~Batista and B.~M.~Yu. Stabilization of a brain--computer interface via the alignment of low-dimensional spaces of neural activity. \emph{Nature Biomedical Engineering}, 4:672--685, 2020. doi:10.1038/s41551-020-0542-9.
+\bibitem{lotte2018review} F.~Lotte, L.~Bougrain, A.~Cichocki, M.~Clerc, M.~Congedo, A.~Rakotomamonjy and F.~Yger. A review of classification algorithms for EEG-based brain--computer interfaces: a 10 year update. \emph{Journal of Neural Engineering}, 15(3):031005, 2018. doi:10.1088/1741-2552/aab2f2.
+\bibitem{dattani2026longhaul} K.~Dattani. Longhaul: What breaks when a language model runs a company for weeks, and a learned gate for deciding what a human should see. Achala Labs Technical Report, 2026. \url{https://www.achalalabs.com/research/longhaul}.
+\end{thebibliography}
+
+\end{document}
